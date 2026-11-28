@@ -1,0 +1,179 @@
+name: "Changelog CLI (public repositories)"
+# The same action as the one at the repository root, without the step that reads the release subscribers from a
+# private Monta Reviews action: GitHub fails a public repository's whole job when any action it uses is private.
+# So public callers get no release mentions. Keep the two files in step when changing either.
+description: "Create a change log based of git commit history (for public repositories)"
+inputs:
+  service-name:
+    description: "Name of the service being released"
+    required: true
+  github-release:
+    description: "Create a github release? (True or false)"
+    required: true
+  github-update:
+    description: "Update the github release instead of creating it? (True or false)"
+    required: false
+    default: false
+  github-token:
+    description: >-
+      Deprecated and ignored: the action uses the job's own GITHUB_TOKEN (github.token), so drop this input.
+      The calling job needs `contents: write` to create the release and `pull-requests: write` to comment on
+      merged PRs; a job without a `permissions:` block gets both from the repository default.
+    required: false
+  github-tag-pattern:
+    description: "Regex pattern used for matching tag patterns (group 1 in the pattern should match the 'version') - example `processor-(.*)`"
+    required: false
+  github-path-exclude-pattern:
+    description: "Regex pattern used for matching file patch for which commits should not be included. I.e. if a commit only contains files that match this, it will not be in the change log - example `^gateway/`"
+    required: false
+  jira-app-name:
+    description: "Name of the Jira app used for generating Jira issue links"
+    required: false
+  jira-email:
+    description: "Email for JIRA API authentication (used for ticket validation)"
+    required: false
+  jira-token:
+    description: "JIRA API token for authentication (used for ticket validation)"
+    required: false
+  output:
+    description: "Output mode (console,slack)"
+    required: true
+  version-mode:
+    description: "version format mode (SemVer,DateVer)"
+    required: false
+    default: "DateVer"
+  slack-token:
+    description: "Slack App API Token used for publishing changelog"
+    required: true
+  slack-channel:
+    description: "Which slack channel should this be published to"
+    required: false
+  slack-channels:
+    description: "A comma-separated list of Slack channels to post the changelog to"
+    required: false
+  docker-image:
+    description: "Docker image repository URL (e.g., 123456789.dkr.ecr.us-east-1.amazonaws.com/my-service)"
+    required: false
+  image-tag:
+    description: "Current Docker image tag being deployed (e.g., commit SHA)"
+    required: false
+  previous-image-tag:
+    description: "Previous Docker image tag for rollback reference"
+    required: false
+  stage:
+    description: "Deployment stage/environment (e.g., dev, staging, production)"
+    required: false
+  deployment-start-time:
+    description: "Timestamp when the deployment started (ISO 8601 format recommended)"
+    required: false
+  deployment-end-time:
+    description: "Timestamp when the deployment finished (ISO 8601 format recommended)"
+    required: false
+  deployment-url:
+    description: "URL to the deployment system (e.g., ArgoCD, Cloudflare)"
+    required: false
+  deployments:
+    description: >-
+      JSON array of systems deployed in this release. Each entry: name (required),
+      revision (git SHA), start and end (ISO 8601 UTC, e.g. 2026-08-26T08:19:18Z),
+      status, url. Unknown fields are ignored and malformed input is dropped.
+      Typically the output of the deploy pipeline's rollout wait.
+    required: false
+  comment-on-prs:
+    description: "Comment on PRs with production deployment information (requires stage=production or internal and a posted Slack message)"
+    required: false
+    default: 'false'
+  comment-on-jira:
+    description: "Comment on JIRA tickets with production deployment information (requires stage=production or internal, a posted Slack message, and JIRA credentials)"
+    required: false
+    default: 'false'
+  jira-project-blacklist:
+    description: "Comma-separated JIRA project keys (e.g. CUST,PARTNER) to skip when commenting on JIRA; other tickets in the release are unaffected"
+    required: false
+  monitoring-urls:
+    description: "Comma-separated list of dashboard/monitoring URLs to include in the release notification. Each entry is a bare URL or 'Label|https://url'"
+    required: false
+  release-notify-channel:
+    description: "Slack channel ID or name to post a release notification to, tagging PR authors/co-authors/approvers and linking the monitoring-urls. Independent of `output` - setting this is what enables the notification. Reuses `slack-token` to authenticate."
+    required: false
+  identity-resolve-url:
+    description: "URL of an internal identity-resolution API mapping GitHub logins to Slack user IDs/emails, used to tag release notification contributors more reliably than their public GitHub email. Called as `<url>?github=<login>`. If it is VPN-only, the job must be able to reach it (e.g. join the tailnet first). Unset, unreachable or slow (10s timeout) just falls back to the email lookups."
+    required: false
+runs:
+  using: "composite"
+  steps:
+    - name: Checkout
+      uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        fetch-depth: 0
+    - name: Install curl and git
+      # Monta's runner image and GitHub's hosted runners already have both, so apt only runs on a runner
+      # without them: a release post shouldn't depend on Launchpad or the Ubuntu mirrors being up.
+      run: |
+        if command -v curl >/dev/null && command -v git >/dev/null; then
+          echo "curl and git are already installed"
+        else
+          sudo apt-get update && sudo apt-get install -y curl git
+        fi
+      shell: bash
+    - name: Download changelog cli
+      run: |
+        # Detect architecture
+        ARCH=$(uname -m)
+        if [ "$ARCH" = "x86_64" ]; then
+          BINARY_NAME="changelog-cli-x64"
+        elif [ "$ARCH" = "aarch64" ] || [ "$ARCH" = "arm64" ]; then
+          BINARY_NAME="changelog-cli-arm64"
+        else
+          echo "Unsupported architecture: $ARCH"
+          exit 1
+        fi
+
+        echo "Downloading $BINARY_NAME for architecture $ARCH"
+        curl -fsSL --retry 5 --retry-all-errors -o changelog-cli https://github.com/monta-app/changelog-cli/releases/download/v1.9.137/$BINARY_NAME
+        chmod +x ./changelog-cli
+      shell: bash
+    - name: Run changelog cli
+      env:
+        CHANGELOG_SERVICE_NAME: ${{ inputs.service-name }}
+        CHANGELOG_GITHUB_RELEASE: ${{ inputs.github-release }}
+        CHANGELOG_GITHUB_UPDATE: ${{ inputs.github-update }}
+        # The job's own token, not the input: it was montabot's personal token everywhere (SRE-552). Releases and
+        # PR comments are posted by github-actions[bot], and a release created this way starts no `release:` workflows.
+        CHANGELOG_GITHUB_TOKEN: ${{ github.token }}
+        GITHUB_TOKEN_INPUT_SET: ${{ inputs.github-token != '' }}
+        CHANGELOG_JIRA_APP_NAME: ${{ inputs.jira-app-name }}
+        CHANGELOG_JIRA_EMAIL: ${{ inputs.jira-email }}
+        CHANGELOG_JIRA_TOKEN: ${{ inputs.jira-token }}
+        CHANGELOG_VERSION_MODE: ${{ inputs.version-mode }}
+        CHANGELOG_GITHUB_TAG_PATTERN: ${{ inputs.github-tag-pattern }}
+        CHANGELOG_GITHUB_PATH_EXCLUDE_PATTERN: ${{ inputs.github-path-exclude-pattern }}
+        CHANGELOG_OUTPUT: ${{ inputs.output }}
+        CHANGELOG_SLACK_TOKEN: ${{ inputs.slack-token }}
+        CHANGELOG_SLACK_CHANNEL_NAME: ${{ inputs.slack-channel }}
+        CHANGELOG_SLACK_CHANNELS: ${{ inputs.slack-channels }}
+        CHANGELOG_JOB_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        CHANGELOG_TRIGGERED_BY: ${{ github.actor }}
+        CHANGELOG_STAGE: ${{ inputs.stage }}
+        CHANGELOG_DOCKER_IMAGE: ${{ inputs.docker-image }}
+        CHANGELOG_IMAGE_TAG: ${{ inputs.image-tag }}
+        CHANGELOG_PREVIOUS_IMAGE_TAG: ${{ inputs.previous-image-tag }}
+        CHANGELOG_DEPLOYMENT_START_TIME: ${{ inputs.deployment-start-time }}
+        CHANGELOG_DEPLOYMENT_END_TIME: ${{ inputs.deployment-end-time }}
+        CHANGELOG_DEPLOYMENT_URL: ${{ inputs.deployment-url }}
+        CHANGELOG_DEPLOYMENTS: ${{ inputs.deployments }}
+        CHANGELOG_COMMENT_ON_PRS: ${{ inputs.comment-on-prs }}
+        CHANGELOG_COMMENT_ON_JIRA: ${{ inputs.comment-on-jira }}
+        CHANGELOG_JIRA_PROJECT_BLACKLIST: ${{ inputs.jira-project-blacklist }}
+        CHANGELOG_MONITORING_URLS: ${{ inputs.monitoring-urls }}
+        CHANGELOG_RELEASE_NOTIFY_CHANNEL: ${{ inputs.release-notify-channel }}
+        # Not CHANGELOG_IDENTITY_RESOLVE_URL itself: a step env entry would blank out the value
+        # the ARC runners set when the caller passes no input. The input wins when set.
+        INPUT_IDENTITY_RESOLVE_URL: ${{ inputs.identity-resolve-url }}
+      run: |
+        if [ "$GITHUB_TOKEN_INPUT_SET" = "true" ]; then
+          echo "::notice title=changelog-cli-action::The github-token input is ignored; the action uses this job's GITHUB_TOKEN. Remove it from the workflow."
+        fi
+        export CHANGELOG_IDENTITY_RESOLVE_URL="${INPUT_IDENTITY_RESOLVE_URL:-${CHANGELOG_IDENTITY_RESOLVE_URL:-}}"
+        ./changelog-cli
+      shell: bash
