@@ -105,6 +105,7 @@ runs:
     - name: Checkout
       uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
+        persist-credentials: false
         fetch-depth: 0
     - name: Install curl and git
       # Monta's runner image and GitHub's hosted runners already have both, so apt only runs on a runner
