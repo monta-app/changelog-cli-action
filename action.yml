@@ -130,6 +130,12 @@ runs:
         curl -fsSL --retry 5 --retry-all-errors -o changelog-cli https://github.com/monta-app/changelog-cli/releases/download/v1.9.137/$BINARY_NAME
         chmod +x ./changelog-cli
       shell: bash
+    - name: Release subscribers
+      # Monta Reviews publishes who opted in to release mentions on this private branch. GitHub downloads it as an
+      # action with the job's own access to the org's private actions: the job token can't read it through the API.
+      # A public repo's job can't use a private action at all, so public callers need a version without this step.
+      id: release-subscribers
+      uses: monta-app/tool-reviews@release-subscribers
     - name: Run changelog cli
       env:
         CHANGELOG_SERVICE_NAME: ${{ inputs.service-name }}
@@ -167,10 +173,14 @@ runs:
         # Not CHANGELOG_IDENTITY_RESOLVE_URL itself: a step env entry would blank out the value
         # the ARC runners set when the caller passes no input. The input wins when set.
         INPUT_IDENTITY_RESOLVE_URL: ${{ inputs.identity-resolve-url }}
+        RELEASE_SUBSCRIBERS_FILE: ${{ steps.release-subscribers.outputs.file }}
       run: |
         if [ "$GITHUB_TOKEN_INPUT_SET" = "true" ]; then
           echo "::notice title=changelog-cli-action::The github-token input is ignored; the action uses this job's GITHUB_TOKEN. Remove it from the workflow."
         fi
         export CHANGELOG_IDENTITY_RESOLVE_URL="${INPUT_IDENTITY_RESOLVE_URL:-${CHANGELOG_IDENTITY_RESOLVE_URL:-}}"
+        if [ -s "$RELEASE_SUBSCRIBERS_FILE" ]; then
+          export CHANGELOG_RELEASE_SUBSCRIBERS="$(cat "$RELEASE_SUBSCRIBERS_FILE")"
+        fi
         ./changelog-cli
       shell: bash
