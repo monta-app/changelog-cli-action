@@ -114,7 +114,6 @@ runs:
       shell: bash
     - name: Download changelog cli
       run: |
-        # Detect architecture
         ARCH=$(uname -m)
         if [ "$ARCH" = "x86_64" ]; then
           BINARY_NAME="changelog-cli-x64"
