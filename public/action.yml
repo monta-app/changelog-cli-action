@@ -1,7 +1,4 @@
 name: "Changelog CLI (public repositories)"
-# The same action as the one at the repository root, without the step that reads the release subscribers from a
-# private Monta Reviews action: GitHub fails a public repository's whole job when any action it uses is private.
-# So public callers get no release mentions. Keep the two files in step when changing either.
 description: "Create a change log based of git commit history (for public repositories)"
 inputs:
   service-name:
@@ -108,8 +105,6 @@ runs:
         persist-credentials: false
         fetch-depth: 0
     - name: Install curl and git
-      # Monta's runner image and GitHub's hosted runners already have both, so apt only runs on a runner
-      # without them: a release post shouldn't depend on Launchpad or the Ubuntu mirrors being up.
       run: |
         if command -v curl >/dev/null && command -v git >/dev/null; then
           echo "curl and git are already installed"
@@ -119,7 +114,6 @@ runs:
       shell: bash
     - name: Download changelog cli
       run: |
-        # Detect architecture
         ARCH=$(uname -m)
         if [ "$ARCH" = "x86_64" ]; then
           BINARY_NAME="changelog-cli-x64"
@@ -139,8 +133,6 @@ runs:
         CHANGELOG_SERVICE_NAME: ${{ inputs.service-name }}
         CHANGELOG_GITHUB_RELEASE: ${{ inputs.github-release }}
         CHANGELOG_GITHUB_UPDATE: ${{ inputs.github-update }}
-        # The job's own token, not the input: it was montabot's personal token everywhere (SRE-552). Releases and
-        # PR comments are posted by github-actions[bot], and a release created this way starts no `release:` workflows.
         CHANGELOG_GITHUB_TOKEN: ${{ github.token }}
         GITHUB_TOKEN_INPUT_SET: ${{ inputs.github-token != '' }}
         CHANGELOG_JIRA_APP_NAME: ${{ inputs.jira-app-name }}
@@ -168,8 +160,6 @@ runs:
         CHANGELOG_JIRA_PROJECT_BLACKLIST: ${{ inputs.jira-project-blacklist }}
         CHANGELOG_MONITORING_URLS: ${{ inputs.monitoring-urls }}
         CHANGELOG_RELEASE_NOTIFY_CHANNEL: ${{ inputs.release-notify-channel }}
-        # Not CHANGELOG_IDENTITY_RESOLVE_URL itself: a step env entry would blank out the value
-        # the ARC runners set when the caller passes no input. The input wins when set.
         INPUT_IDENTITY_RESOLVE_URL: ${{ inputs.identity-resolve-url }}
       run: |
         if [ "$GITHUB_TOKEN_INPUT_SET" = "true" ]; then
