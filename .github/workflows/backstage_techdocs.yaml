@@ -10,7 +10,9 @@ on:
 
 jobs:
   publish-techdocs-site:
-    uses: monta-app/github-workflows/.github/workflows/publish-tech-docs.yml@main
+    uses: monta-app/infra-github-workflows-public/.github/workflows/publish-tech-docs.yml@main
+    with:
+      storage-name: ${{ vars.TECHDOCS_S3_BUCKET_NAME }}
     secrets:
       TECHDOCS_AWS_ACCESS_KEY_ID: ${{ secrets.TECHDOCS_AWS_ACCESS_KEY_ID }}
       TECHDOCS_AWS_SECRET_ACCESS_KEY: ${{ secrets.TECHDOCS_AWS_SECRET_ACCESS_KEY }}
